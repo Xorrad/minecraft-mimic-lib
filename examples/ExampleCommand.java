@@ -1,13 +1,12 @@
-package me.xorrad.lib.commands;
+package me.mimic.example.commands;
 
-import me.xorrad.lib.commands.CommandGroup;
-import me.xorrad.lib.commands.CommandParameter;
-import me.xorrad.lib.menus.TestMenu;
-import org.bukkit.Bukkit;
+import me.mimic.example.menus.ExampleMenu;
+import me.mimic.lib.commands.CommandError;
+import me.mimic.lib.commands.CommandGroup;
+import me.mimic.lib.commands.CommandParameter;
+import me.mimic.lib.commands.ParameterType;
+import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
-
-import java.util.Arrays;
-import java.util.Collections;
 
 public class ExampleCommand extends CommandGroup {
 
@@ -19,25 +18,38 @@ public class ExampleCommand extends CommandGroup {
         });
 
         newSubCommand("test")
+                .description("Prints a name and an amount")
                 .playerOnly(true)
                 .param(new CommandParameter("name", CommandParameter.Type.STRING))
-                .param(new CommandParameter("amount", CommandParameter.Type.INT))
-                .execute((sender, params) -> {
-                    sender.sendMessage("§aname: §f" + ((String) params[0]));
-                    sender.sendMessage("§aamount: §f" + ((int) params[1]));
-                })
-                .complete((sender, params) -> {
-                    if(params.length == 1)
-                        return Bukkit.getOnlinePlayers().stream().map(p -> p.getName()).toList();
-                    if(params.length > 1)
-                        return Arrays.stream(new int[]{1, 2, 3, 4, 5, 6}).mapToObj(String::valueOf).toList();
-                    return Collections.<String>emptyList();
+                .param(new CommandParameter("amount", CommandParameter.Type.INT, 1))
+                .handle((sender, args) -> {
+                    sender.sendMessage("§aname: §f" + args.getString("name"));
+                    sender.sendMessage("§aamount: §f" + args.getInt("amount"));
                 });
 
-        newSubCommand("gui")
-                .playerOnly(true)
-                .execute((sender, params) -> {
-                    TestMenu.open((Player) sender);
+        newSubCommand("msg")
+                .description("Sends a private message")
+                .aliases("tell", "whisper")
+                .permission("example.msg")
+                .param(CommandParameter.of("target", CommandParameter.Type.PLAYER))
+                .param(CommandParameter.of("message", CommandParameter.Type.STRING).greedy())
+                .handle((sender, args) -> {
+                    Player target = args.getPlayer("target");
+                    if(target == sender)
+                        throw new CommandError("§cYou can't message yourself.");
+                    target.sendMessage("§7[" + sender.getName() + " -> you] §f" + args.getString("message"));
                 });
+
+        newSubCommand("gamemode")
+                .description("Changes your game mode")
+                .playerOnly(true)
+                .param(CommandParameter.of("mode", ParameterType.enumeration(GameMode.class)))
+                .handle((sender, args) -> ((Player) sender).setGameMode(args.get("mode", GameMode.class)));
+
+        newSubCommand("gui")
+                .description("Opens the example menus")
+                .playerOnly(true)
+                .param(CommandParameter.of("menu", ParameterType.choice("simple", "pages", "rename", "confirm")).optional())
+                .handle((sender, args) -> ExampleMenu.open((Player) sender, args.getOrDefault("menu", "simple")));
     }
 }

@@ -5,16 +5,15 @@ import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.util.StringUtil;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 public class CommandGroup {
 
-    static HashMap<String, CommandGroup> groups = new HashMap<>();
-
     private String name;
     private HashMap<String, Command> commands;
+    private final HashMap<String, Command> aliases = new HashMap<>();
 
     public CommandGroup(String name) {
         this.name = name;
@@ -27,11 +26,25 @@ public class CommandGroup {
     }
 
     public String getUsage() {
-        String commands = this.commands.values().stream()
-                .map(cmd -> cmd.getName())
-                .filter(cmd -> !cmd.isEmpty())
-                .collect(Collectors.joining(","));
-        return "/" + this.name + " <" + commands + ">";
+        List<String> names = getCommandNames();
+        if(names.isEmpty())
+            return getDefaultCommand().getUsage();
+        return "/" + this.name + " <" + String.join(",", names) + ">";
+    }
+
+    public void sendUsage(CommandSender sender) {
+        List<Command> usable = this.commands.values().stream()
+                .filter(cmd -> cmd.canUse(sender))
+                .filter(cmd -> !cmd.getName().isEmpty() || cmd.hasExecutor())
+                .sorted(Comparator.comparing(Command::getName))
+                .toList();
+        if(usable.isEmpty()) {
+            sender.sendMessage(CommandMessages.noPermission);
+            return;
+        }
+        sender.sendMessage(CommandMessages.usageHeader);
+        for(Command cmd : usable)
+            sender.sendMessage(String.format(CommandMessages.usageLine, cmd.getUsage(), cmd.getDescription()));
     }
 
     public void addCommand(Command command) {
@@ -45,42 +58,49 @@ public class CommandGroup {
     }
 
     public Command newDefaultCommand() {
-        Command command = newSubCommand("");
-        command.complete((sender, args) -> {
-            return this.getCommandNames();
-        });
-        return command;
+        return newSubCommand("");
+    }
+
+    void registerAlias(String alias, Command command) {
+        aliases.put(alias, command);
     }
 
     public boolean hasCommand(String command) {
-        return commands.containsKey(command);
+        return commands.containsKey(command) || aliases.containsKey(command);
     }
 
     public Command getCommand(String command) {
-        return commands.get(command);
+        Command found = commands.get(command);
+        return (found != null) ? found : aliases.get(command);
     }
 
     public boolean hasDefaultCommand() {
-        return hasCommand("");
+        return commands.containsKey("");
     }
 
     public Command getDefaultCommand() {
-        return getCommand("");
+        return commands.get("");
+    }
+
+    private boolean isSubCommand(String name) {
+        return !name.isEmpty() && hasCommand(name);
+    }
+
+    private boolean acceptsArguments(Command command) {
+        return command != null && command.hasExecutor() && command.hasParameters();
     }
 
     public Command getTargetCommand(String[] strings) {
-        if(strings.length == 0) {
-            if(!hasDefaultCommand())
-                return null;
-            return getDefaultCommand();
-        }
-        if(!hasCommand(strings[0]) && !hasDefaultCommand())
-            return null;
-        return (hasCommand(strings[0])) ? getCommand(strings[0]) : getDefaultCommand();
+        Command defaultCommand = getDefaultCommand();
+        if(strings.length == 0)
+            return (defaultCommand != null && defaultCommand.hasExecutor()) ? defaultCommand : null;
+        if(isSubCommand(strings[0]))
+            return getCommand(strings[0]);
+        return acceptsArguments(defaultCommand) ? defaultCommand : null;
     }
 
     public String[] getTargetCommandParameters(String[] strings) {
-        if(strings.length > 0 && hasCommand(strings[0])) // Skip first string in parameters when a subcommand is specified.
+        if(strings.length > 0 && isSubCommand(strings[0]))
             return Arrays.stream(strings).skip(1).toArray(String[]::new);
         return strings;
     }
@@ -89,6 +109,15 @@ public class CommandGroup {
         return this.commands.values().stream()
                 .map(cmd -> cmd.getName())
                 .filter(cmd -> !cmd.isEmpty())
+                .sorted()
+                .toList();
+    }
+
+    public List<String> getCommandNames(CommandSender sender) {
+        return this.commands.values().stream()
+                .filter(cmd -> !cmd.getName().isEmpty() && cmd.canUse(sender))
+                .map(cmd -> cmd.getName())
+                .sorted()
                 .toList();
     }
 
@@ -99,43 +128,31 @@ public class CommandGroup {
         StringBuilder quote = new StringBuilder();
 
         for (String s : strings) {
-
-            // Starts and ends with quote: "hello"
-            if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
-                parameters.add(s.substring(1, s.length() - 1));
+            if (inQuote) {
+                quote.append(" ");
+                if (s.endsWith("\"")) {
+                    quote.append(s, 0, s.length() - 1);
+                    parameters.add(quote.toString());
+                    quote.setLength(0);
+                    inQuote = false;
+                } else {
+                    quote.append(s);
+                }
                 continue;
             }
 
-            // Start of quoted string
-            if (s.startsWith("\"")) {
+            if (s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+                parameters.add(s.substring(1, s.length() - 1));
+            } else if (s.startsWith("\"")) {
                 inQuote = true;
                 quote.setLength(0);
                 quote.append(s.substring(1));
-                continue;
-            }
-
-            // End of quoted string
-            if (s.endsWith("\"") && inQuote) {
-                quote.append(" ");
-                quote.append(s.substring(0, s.length() - 1));
-
-                parameters.add(quote.toString());
-                quote.setLength(0);
-                inQuote = false;
-                continue;
-            }
-
-            // Inside quoted string
-            if (inQuote) {
-                quote.append(" ");
-                quote.append(s);
             } else {
                 parameters.add(s);
             }
         }
 
-        // Handle unclosed quote
-        if (quote.length() > 0) {
+        if (inQuote) {
             parameters.add(quote.toString());
         }
 
@@ -144,36 +161,46 @@ public class CommandGroup {
 
     public void register() {
         PluginCommand command = LibMain.getInstance().getCommand(name);
+        if(command == null)
+            throw new IllegalStateException("Command '" + name + "' is not declared in plugin.yml");
         command.setExecutor(new Executor());
         command.setTabCompleter(new Completer());
-        groups.put(this.name, this);
     }
 
     private class Executor implements CommandExecutor {
         @Override
         public boolean onCommand(CommandSender sender, org.bukkit.command.Command cmd, String alias, String[] strings) {
-            strings = parseStrings(strings); // Merge words between quotes as a single string.
+            strings = parseStrings(strings);
 
             Command command = getTargetCommand(strings);
             if(command == null) {
-                sender.sendMessage("§cInvalid syntax! " + getUsage());
-                return false;
+                sendUsage(sender);
+                return true;
             }
             String[] parameters = getTargetCommandParameters(strings);
-            return command.execute(sender, parameters);
+            command.execute(sender, parameters);
+            return true;
         }
     }
 
     private class Completer implements TabCompleter {
         @Override
         public List<String> onTabComplete(CommandSender sender, org.bukkit.command.Command cmd, String alias, String[] strings) {
-            strings = parseStrings(strings); // Merge words between quotes as a single string.
-            Command command = getTargetCommand(strings);
-            if(command == null) {
-                return Collections.<String>emptyList();
+            strings = parseStrings(strings);
+            String current = (strings.length == 0) ? "" : strings[strings.length - 1];
+            Command defaultCommand = getDefaultCommand();
+
+            List<String> suggestions = new ArrayList<>();
+            if(strings.length <= 1) {
+                suggestions.addAll(getCommandNames(sender));
+                if(acceptsArguments(defaultCommand))
+                    suggestions.addAll(defaultCommand.complete(sender, strings));
+            } else if(isSubCommand(strings[0])) {
+                suggestions.addAll(getCommand(strings[0]).complete(sender, getTargetCommandParameters(strings)));
+            } else if(acceptsArguments(defaultCommand)) {
+                suggestions.addAll(defaultCommand.complete(sender, strings));
             }
-            strings = getTargetCommandParameters(strings);
-            return command.complete(sender, strings);
+            return StringUtil.copyPartialMatches(current, suggestions, new ArrayList<>());
         }
     }
 }

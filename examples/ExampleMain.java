@@ -1,8 +1,9 @@
-package me.xorrad.lib;
+package me.mimic.example;
 
-import me.xorrad.lib.commands.ExampleCommand;
-import me.xorrad.lib.configs.ExampleConfig;
-import me.xorrad.lib.configs.Config;
+import me.mimic.example.commands.ExampleCommand;
+import me.mimic.example.configs.ExampleConfig;
+import me.mimic.lib.LibMain;
+import me.mimic.lib.configs.Config;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -10,9 +11,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.HashMap;
 import java.util.logging.Level;
 
-public class CubikCivilization extends JavaPlugin  {
+public class ExampleMain extends JavaPlugin  {
 
-    static CubikCivilization instance;
+    static ExampleMain instance;
     private HashMap<String, Config> configs;
 
     @Override
@@ -22,6 +23,7 @@ public class CubikCivilization extends JavaPlugin  {
 
     @Override
     public void onEnable() {
+        LibMain.init(this);
         this.registerCommands();
         this.registerEvents();
         this.initConfigurations();
@@ -59,7 +61,7 @@ public class CubikCivilization extends JavaPlugin  {
         instance.getLogger().log(level, String.format(format, args));
     }
 
-    public static CubikCivilization getInstance() {
+    public static ExampleMain getInstance() {
         return instance;
     }
 }
